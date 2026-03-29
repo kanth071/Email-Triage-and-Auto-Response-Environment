@@ -1,0 +1,164 @@
+name: email_triage_env
+version: "1.0.0"
+description: >
+  An OpenEnv-compliant environment that simulates corporate email inbox triage.
+  An AI agent classifies, routes, replies to, and archives/escalates emails
+  across three difficulty levels.
+
+author: Email Triage OpenEnv
+license: MIT
+
+# ─────────────────────────────────────────────
+#  Observation Space
+# ─────────────────────────────────────────────
+observation_space:
+  type: object
+  description: The agent's view of the inbox at each timestep.
+  fields:
+    task_name:
+      type: string
+      description: Active task identifier (spam_detection | priority_routing | full_email_handling)
+    emails:
+      type: array
+      description: List of unprocessed emails currently visible to the agent
+      items:
+        type: object
+        fields:
+          id:          { type: string }
+          subject:     { type: string }
+          body:        { type: string }
+          sender:      { type: string }
+          timestamp:   { type: string }
+    action_history:
+      type: array
+      description: Recent history of actions taken (last 10)
+      items:
+        type: object
+        fields:
+          email_id:        { type: string }
+          action_type:     { type: string }
+          content:         { type: string, nullable: true }
+          reward_received: { type: float }
+    last_action_result:
+      type: string
+      nullable: true
+      description: Human-readable result of the previous action
+    step_count:
+      type: integer
+    emails_remaining:
+      type: integer
+
+# ─────────────────────────────────────────────
+#  Action Space
+# ─────────────────────────────────────────────
+action_space:
+  type: object
+  description: Structured action to apply to a specific email.
+  fields:
+    email_id:
+      type: string
+      description: ID of the email to act on (e.g. "e001")
+    action_type:
+      type: string
+      enum: [classify, route, reply, archive, escalate]
+      description: Type of action to take
+    content:
+      type: string
+      nullable: true
+      description: >
+        Required for classify (spam/not spam/urgent/normal),
+        route (HR/Sales/Support), and reply (free text).
+        Not required for archive or escalate.
+
+# ─────────────────────────────────────────────
+#  Reward Space
+# ─────────────────────────────────────────────
+reward_space:
+  type: object
+  description: Structured reward with total and breakdown.
+  fields:
+    total:
+      type: float
+      range: [-0.3, 1.0]
+    breakdown:
+      type: object
+      description: Per-component reward scores
+    message:
+      type: string
+
+# ─────────────────────────────────────────────
+#  Tasks
+# ─────────────────────────────────────────────
+tasks:
+  - name: spam_detection
+    difficulty: easy
+    description: Classify each email as "spam" or "not spam"
+    allowed_actions: [classify]
+    required_actions_per_email: [classify]
+    emails_count: 15
+    max_steps: 30
+    scoring:
+      correct_classification: +1.0
+      incorrect_classification: -0.2
+      repeated_action: -0.1
+      invalid_action: -0.3
+
+  - name: priority_routing
+    difficulty: medium
+    description: Determine email priority (urgent/normal) and route to department (HR/Sales/Support)
+    allowed_actions: [classify, route]
+    required_actions_per_email: [classify, route]
+    emails_count: 12
+    max_steps: 48
+    scoring:
+      correct_priority: +0.5
+      correct_department: +0.5
+      incorrect: -0.2
+      repeated_action: -0.1
+      invalid_action: -0.3
+
+  - name: full_email_handling
+    difficulty: hard
+    description: >
+      Handle each email end-to-end: classify, route to department,
+      write a reply, then archive or escalate.
+    allowed_actions: [classify, route, reply, archive, escalate]
+    required_actions_per_email: [classify, route, reply, "archive OR escalate"]
+    emails_count: 15
+    max_steps: 90
+    scoring:
+      classification: +0.2
+      routing: +0.2
+      reply_quality: +0.0 to +0.4  # keyword-based, deterministic
+      final_action: +0.2
+      incorrect: -0.2
+      repeated_action: -0.1
+      invalid_action: -0.3
+
+# ─────────────────────────────────────────────
+#  Environment API
+# ─────────────────────────────────────────────
+api:
+  reset:
+    signature: "reset(task_name: str) -> Observation"
+    description: Load a task, reset state, return initial observation
+  step:
+    signature: "step(action: Action) -> Tuple[Observation, Reward, bool, dict]"
+    description: Apply action, compute reward, return updated observation
+  state:
+    signature: "state() -> dict"
+    description: Return full internal environment state
+
+# ─────────────────────────────────────────────
+#  Metadata
+# ─────────────────────────────────────────────
+metadata:
+  language: python
+  python_version: ">=3.9"
+  framework: pydantic
+  ui: gradio
+  deployment: huggingface_spaces
+  docker: true
+  deterministic: true
+  requires_external_api: false  # environment itself is self-contained
+  baseline_requires: openai
